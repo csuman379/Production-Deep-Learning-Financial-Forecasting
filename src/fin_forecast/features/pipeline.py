@@ -31,7 +31,12 @@ class FeaturePipeline:
         self.horizon = horizon
         self.benchmark_ticker = benchmark_ticker
 
-    def transform(self, ohlcv: pd.DataFrame, include_targets: bool = True) -> FeatureResult:
+    def transform(
+        self,
+        ohlcv: pd.DataFrame,
+        include_targets: bool = True,
+        exclude_benchmark_target: bool = True,
+    ) -> FeatureResult:
         df, ts_cols = compute_causal_features(
             ohlcv=ohlcv,
             config=self.config,
@@ -50,6 +55,7 @@ class FeaturePipeline:
                 horizon=self.horizon,
                 benchmark_ticker=self.benchmark_ticker,
                 min_vol_floor=self.config.min_vol_floor,
+                exclude_benchmark_target=exclude_benchmark_target,
             )
 
         df = df.sort_values(["ticker", "date"]).reset_index(drop=True)

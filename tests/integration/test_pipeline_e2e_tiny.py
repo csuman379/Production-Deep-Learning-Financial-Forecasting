@@ -30,6 +30,11 @@ def test_end_to_end_pipeline_baselines(synthetic_ohlcv: pd.DataFrame, tmp_path: 
     df = feat_res.frame
     fcols = feat_res.feature_cols
 
+    # Benchmark ticker stays present for causal benchmark features, but never as a tradable target
+    assert df.loc[df["ticker"] == "SPY", "target"].isna().all()
+    assert df.loc[df["ticker"] != "SPY", "bench_ret_1d"].notna().any()
+    assert df.loc[df["ticker"] != "SPY", "target"].notna().any()
+
     wf_cfg = WalkForwardConfig(
         mode="expanding",
         min_train_days=220,
@@ -56,6 +61,7 @@ def test_end_to_end_pipeline_baselines(synthetic_ohlcv: pd.DataFrame, tmp_path: 
             runs_dir=tmp_path / "runs",
         )
         assert not oof.empty
+        assert "SPY" not in set(oof["ticker"])
         assert metrics["crossing_rate"] == 0.0
         bt = run_long_short_backtest(oof, bt_cfg)
         assert "5bps" in bt.metrics_by_cost_bps

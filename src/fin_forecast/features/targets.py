@@ -11,6 +11,7 @@ def add_forward_targets(
     horizon: int,
     benchmark_ticker: str = "SPY",
     min_vol_floor: float = 0.0025,
+    exclude_benchmark_target: bool = True,
 ) -> pd.DataFrame:
     """Attach forward volatility-scaled excess log-return target and execution-lag returns.
 
@@ -19,7 +20,9 @@ def add_forward_targets(
       - `fwd_exec_ret`: open[t+h+1]/open[t+1] - 1 (honest t+1 open execution return)
       - `next_open_ret`: open[t+2]/open[t+1] - 1 (daily staggered-sleeve execution return)
       - `fwd_excess_log_ret`: ln(close[t+h]/close[t]) - ln(bench[t+h]/bench[t])
-      - `target`: fwd_excess_log_ret / (vol_scale[t] * sqrt(horizon))
+      - `target`: fwd_excess_log_ret / (vol_scale[t] * sqrt(horizon)) (NaN for benchmark ticker
+        when `exclude_benchmark_target=True` so benchmark stays available for features without
+        polluting tradable excess-return training/evaluation rows)
       - `label_end_date`: date at t+h+1 (conservative end date covering execution exit for purging)
     """
     out = df.sort_values(["ticker", "date"]).reset_index(drop=True).copy()
@@ -60,6 +63,8 @@ def add_forward_targets(
 
     denom = out["vol_scale"].clip(lower=min_vol_floor) * np.sqrt(float(horizon))
     out["target"] = out["fwd_excess_log_ret"] / denom
+    if exclude_benchmark_target and (out["ticker"] == benchmark_ticker).any():
+        out.loc[out["ticker"] == benchmark_ticker, "target"] = np.nan
     return out
 
 
