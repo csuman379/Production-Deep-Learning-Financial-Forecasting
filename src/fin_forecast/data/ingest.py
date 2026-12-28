@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
@@ -100,7 +100,6 @@ def generate_synthetic_ohlcv(
     """
     rng = np.random.default_rng(seed)
     dates = pd.bdate_range(start=start_date, periods=n_days)
-    n_assets = len(tickers)
 
     # Latent market volatility regime (GARCH-like AR(1) log-vol)
     log_vol_mkt = np.zeros(n_days)
@@ -115,7 +114,7 @@ def generate_synthetic_ohlcv(
     mkt_ret = rng.normal(0.0002, mkt_vol)
 
     rows: list[pd.DataFrame] = []
-    for idx, ticker in enumerate(tickers):
+    for _idx, ticker in enumerate(tickers):
         is_bench = ticker == benchmark_ticker
         beta = 1.0 if is_bench else float(rng.uniform(0.3, 1.35))
         idio_scale = 0.0 if is_bench else float(rng.uniform(0.004, 0.014))
