@@ -8,6 +8,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import numpy as np
+from fastapi import FastAPI, HTTPException, Response
+
 from deployment.api.schemas import (
     HealthResponse,
     PredictBatchRequest,
@@ -15,8 +17,6 @@ from deployment.api.schemas import (
     PredictionResultItem,
     ReadyResponse,
 )
-from fastapi import FastAPI, HTTPException, Response
-
 from fin_forecast.inference.predictor import ForecastPredictor
 from fin_forecast.utils.logging import setup_logging
 
