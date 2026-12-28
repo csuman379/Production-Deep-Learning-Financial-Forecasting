@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Datasets & pipeline artifacts (repo-root anchored so src/fin_forecast/data/ stays tracked!)
+/data/
+/artifacts/
+/mlruns/
+/wandb/
+/outputs/
+/lightning_logs/
+*.parquet
+*.feather
+*.h5
+*.hdf5
+*.npz
+*.npy
+*.csv
+!tests/fixtures/*.csv
+
+# PyTorch / ML model checkpoints & serialized artifacts
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.pkl
+*.pickle
+*.joblib
+*.bin
+*.tmp
+
+# Logs, secrets & OS
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

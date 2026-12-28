@@ -1,0 +1,8 @@
+mode: expanding
+min_train_days: 1008
+val_days: 252
+test_days: 252
+step_days: 252
+purge_days: 5
+embargo_days: 5
+max_folds: null

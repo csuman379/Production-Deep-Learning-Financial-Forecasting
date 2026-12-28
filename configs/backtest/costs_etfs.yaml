@@ -1,0 +1,9 @@
+top_k: 5
+bottom_k: 5
+rebalance_every_days: 5
+cost_bps_tiers: [0, 5, 10, 25]
+annualization_factor: 252
+gross_exposure_cap: 1.0
+use_uncertainty_weighting: false
+risk_free_annual: 0.0
+n_trials_for_dsr: 1

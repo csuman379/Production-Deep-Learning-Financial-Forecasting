@@ -1,0 +1,132 @@
+"""Strictly causal dilated Temporal Convolutional Network (TCN) for quantile forecasting."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from fin_forecast.models.layers.revin import RevIN
+
+
+class _CausalConv1d(nn.Module):
+    """Left-padded 1D convolution so output at time t depends only on inputs <= t."""
+
+    def __init__(self, in_ch: int, out_ch: int, kernel_size: int, dilation: int) -> None:
+        super().__init__()
+        self.left_pad = (kernel_size - 1) * dilation
+        self.conv = nn.Conv1d(in_ch, out_ch, kernel_size=kernel_size, dilation=dilation, padding=0)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.left_pad > 0:
+            x = F.pad(x, (self.left_pad, 0))
+        return self.conv(x)
+
+
+class _TemporalBlock(nn.Module):
+    """Residual dilated causal conv block with GroupNorm/GELU/Dropout."""
+
+    def __init__(
+        self,
+        in_ch: int,
+        out_ch: int,
+        kernel_size: int,
+        dilation: int,
+        dropout: float,
+    ) -> None:
+        super().__init__()
+        self.conv1 = _CausalConv1d(in_ch, out_ch, kernel_size, dilation)
+        self.norm1 = nn.GroupNorm(num_groups=1, num_channels=out_ch)
+        self.drop1 = nn.Dropout(dropout)
+
+        self.conv2 = _CausalConv1d(out_ch, out_ch, kernel_size, dilation)
+        self.norm2 = nn.GroupNorm(num_groups=1, num_channels=out_ch)
+        self.drop2 = nn.Dropout(dropout)
+
+        self.downsample = nn.Conv1d(in_ch, out_ch, kernel_size=1) if in_ch != out_ch else nn.Identity()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out = self.drop1(F.gelu(self.norm1(self.conv1(x))))
+        out = self.drop2(F.gelu(self.norm2(self.conv2(out))))
+        return F.gelu(out + self.downsample(x))
+
+
+class TCNForecaster(nn.Module):
+    """Causal TCN with optional RevIN, ticker embedding, and monotonic quantile head.
+
+    Input shape:
+      - `x`: `(B, L, F)` float32 sequence ending at anchor time `t`
+      - `ticker_ids`: optional `(B,)` int64 asset IDs (0 reserved for unknown)
+    Output shape:
+      - `(B, Q)` predicted quantiles ordered ascending when `enforce_monotonic_quantiles=True`
+    """
+
+    def __init__(
+        self,
+        num_features: int,
+        quantiles: Sequence[float] = (0.1, 0.5, 0.9),
+        hidden_channels: int = 48,
+        num_levels: int = 4,
+        kernel_size: int = 3,
+        dropout: float = 0.25,
+        use_revin: bool = True,
+        num_tickers: int = 0,
+        ticker_embedding_dim: int = 8,
+        enforce_monotonic_quantiles: bool = True,
+    ) -> None:
+        super().__init__()
+        self.num_features = num_features
+        self.quantiles = list(quantiles)
+        self.num_quantiles = len(self.quantiles)
+        self.enforce_monotonic_quantiles = enforce_monotonic_quantiles and self.num_quantiles >= 2
+        self.use_revin = use_revin
+
+        self.revin = RevIN(num_features) if use_revin else nn.Identity()
+
+        blocks: list[nn.Module] = []
+        in_ch = num_features
+        for level in range(num_levels):
+            dilation = 2 ** level
+            blocks.append(_TemporalBlock(in_ch, hidden_channels, kernel_size, dilation, dropout))
+            in_ch = hidden_channels
+        self.backbone = nn.Sequential(*blocks)
+
+        self.ticker_emb: nn.Embedding | None = None
+        head_in = hidden_channels
+        if num_tickers > 0 and ticker_embedding_dim > 0:
+            self.ticker_emb = nn.Embedding(num_tickers + 1, ticker_embedding_dim)
+            head_in += ticker_embedding_dim
+
+        self.head = nn.Sequential(
+            nn.LayerNorm(head_in),
+            nn.Dropout(dropout),
+            nn.Linear(head_in, hidden_channels),
+            nn.GELU(),
+            nn.Linear(hidden_channels, self.num_quantiles),
+        )
+
+    def encode_sequence(self, x: torch.Tensor) -> torch.Tensor:
+        """Return causal latent sequence `(B, hidden_channels, L)` before pooling."""
+        h = self.revin(x)
+        return self.backbone(h.transpose(1, 2))
+
+    def forward(self, x: torch.Tensor, ticker_ids: torch.Tensor | None = None) -> torch.Tensor:
+        latent_seq = self.encode_sequence(x)  # (B, C, L)
+        last_step = latent_seq[:, :, -1]      # Strictly causal representation at anchor t
+
+        if self.ticker_emb is not None:
+            if ticker_ids is None:
+                ticker_ids = torch.zeros(x.size(0), dtype=torch.long, device=x.device)
+            emb = self.ticker_emb(ticker_ids)
+            last_step = torch.cat([last_step, emb], dim=-1)
+
+        raw = self.head(last_step)  # (B, Q)
+        if not self.enforce_monotonic_quantiles:
+            return raw
+
+        # Anchor at lowest quantile and add strictly positive increments -> non-crossing by construction
+        base = raw[:, :1]
+        deltas = F.softplus(raw[:, 1:])
+        return torch.cat([base, base + torch.cumsum(deltas, dim=-1)], dim=-1)

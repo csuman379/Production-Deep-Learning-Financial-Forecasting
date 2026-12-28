@@ -1,0 +1,6 @@
+bundle_dir: artifacts/bundles/tcn_latest
+max_batch_size: 512
+latency_p99_budget_ms: 50.0
+psi_alert_threshold: 0.2
+ic_decay_window_days: 63
+ic_alert_floor: 0.0

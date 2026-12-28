@@ -1,0 +1,35 @@
+name: Nightly Batch Scoring
+
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"  # 22:30 UTC weekdays (after US equity market close)
+  workflow_dispatch:
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install runtime deps
+        run: pip install -e ".[data,serve]"
+
+      - name: Download latest OHLCV and build causal features
+        run: |
+          python scripts/download_data.py --config configs/base.yaml
+          python scripts/build_features.py --config configs/base.yaml
+
+      - name: Run batch scoring (mount/download model bundle from HF Hub or S3 first)
+        run: |
+          python -c "
+          from fin_forecast.data.storage import load_dataframe
+          from fin_forecast.inference.batch_job import run_batch_scoring
+          df = load_dataframe('data/processed/features.parquet')
+          out = run_batch_scoring(df, 'artifacts/bundles/tcn_latest', 'artifacts/predictions/latest_signals.csv')
+          print(out.sort_values('signal', ascending=False).head(10))
+          "

@@ -1,0 +1,22 @@
+project_name: fin-ts-forecasting
+seed: 42
+horizon: 5
+lookback: 60
+quantiles: [0.1, 0.5, 0.9]
+benchmark_ticker: SPY
+data_config: configs/data/etfs_daily.yaml
+features_config: configs/features/technical_v1.yaml
+walk_forward_config: configs/train/walk_forward.yaml
+backtest_config: configs/backtest/costs_etfs.yaml
+serving_config: configs/deployment/serving.yaml
+
+paths:
+  raw_data: data/raw/ohlcv.parquet
+  features_data: data/processed/features.parquet
+  features_manifest: data/processed/manifest.json
+  artifacts_dir: artifacts
+  models_dir: artifacts/models
+  predictions_dir: artifacts/predictions
+  reports_dir: artifacts/reports
+  runs_dir: artifacts/runs
+  bundle_dir: artifacts/bundles/tcn_latest

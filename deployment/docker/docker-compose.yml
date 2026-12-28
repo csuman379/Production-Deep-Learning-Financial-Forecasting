@@ -1,0 +1,22 @@
+services:
+  forecast-api:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/Dockerfile.cpu
+    ports:
+      - "8000:8000"
+    environment:
+      MODEL_BUNDLE_DIR: /app/artifacts/bundles/tcn_latest
+      LOG_LEVEL: INFO
+    volumes:
+      - ../../artifacts/bundles:/app/artifacts/bundles:ro
+    restart: unless-stopped
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.17.2
+    ports:
+      - "5000:5000"
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow.db --default-artifact-root /mlflow/artifacts
+    volumes:
+      - ../../artifacts/mlflow:/mlflow
+    profiles: ["tracking"]
