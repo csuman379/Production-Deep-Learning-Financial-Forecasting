@@ -32,6 +32,8 @@ def build_torch_quantile_loss(quantiles: Sequence[float], crossing_penalty: floa
     import torch.nn as nn
 
     class QuantilePinballLoss(nn.Module):
+        q: torch.Tensor
+
         def __init__(self) -> None:
             super().__init__()
             self.register_buffer("q", torch.tensor(list(quantiles), dtype=torch.float32).view(1, -1))

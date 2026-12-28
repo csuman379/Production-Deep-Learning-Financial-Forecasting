@@ -6,6 +6,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 
@@ -52,7 +53,7 @@ class FoldScaler:
         clipped = np.clip(arr, self.clip_low, self.clip_high)
         scaled = (clipped - self.median) / self.scale
         scaled = np.clip(scaled, -10.0, 10.0)
-        return scaled.astype(np.float32)
+        return np.asarray(scaled, dtype=np.float32)
 
     def fit_transform(self, x_train: np.ndarray) -> np.ndarray:
         return self.fit(x_train).transform(x_train)
@@ -70,10 +71,13 @@ class FoldScaler:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, object]) -> FoldScaler:
+    def from_dict(cls, data: dict[str, Any]) -> FoldScaler:
+        raw_cols = data["feature_cols"]
+        if not isinstance(raw_cols, Sequence) or isinstance(raw_cols, (str, bytes)):
+            raise TypeError("feature_cols must be a sequence of column names.")
         scaler = cls(
-            feature_cols=list(data["feature_cols"]),  # type: ignore[arg-type]
-            winsor_quantile=float(data.get("winsor_quantile", 0.005)),  # type: ignore[arg-type]
+            feature_cols=[str(c) for c in raw_cols],
+            winsor_quantile=float(cast(float | int | str, data.get("winsor_quantile", 0.005))),
         )
         scaler.clip_low = np.asarray(data["clip_low"], dtype=np.float64)
         scaler.clip_high = np.asarray(data["clip_high"], dtype=np.float64)

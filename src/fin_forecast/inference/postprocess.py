@@ -16,4 +16,4 @@ def uncertainty_adjusted_signal(q_preds: np.ndarray, min_width: float = 0.1) -> 
     arr = enforce_monotonic_quantiles(q_preds)
     mid = arr[:, arr.shape[1] // 2]
     width = np.maximum(arr[:, -1] - arr[:, 0], min_width)
-    return np.clip(mid / width, -5.0, 5.0).astype(np.float32)
+    return np.asarray(np.clip(mid / width, -5.0, 5.0), dtype=np.float32)

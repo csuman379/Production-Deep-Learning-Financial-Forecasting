@@ -18,6 +18,7 @@ from fin_forecast.inference.postprocess import (
 from fin_forecast.models.baselines import (
     LightGBMQuantileBaseline,
     RidgeQuantileBaseline,
+    TabularQuantileBaseline,
     ZeroReturnBaseline,
 )
 
@@ -49,9 +50,9 @@ class ForecastPredictor:
         self.ticker_to_id: dict[str, int] = dict(self.meta.get("ticker_to_id", {}))
         self.model_name: str = str(self.meta["model_name"]).lower()
 
-        self._ort_session = None
-        self._torch_model = None
-        self._baseline = None
+        self._ort_session: Any = None
+        self._torch_model: Any = None
+        self._baseline: TabularQuantileBaseline | None = None
         self.backend = self._load_model()
 
     def _load_model(self) -> str:
@@ -137,8 +138,10 @@ class ForecastPredictor:
                     torch.from_numpy(tids),
                 ).numpy()
         else:
+            if self._baseline is None:
+                raise RuntimeError("No loaded model backend available for prediction.")
             x2d = scaled[:, -1, :] if scaled.ndim == 3 else scaled
-            raw_out = self._baseline.predict(x2d)  # type: ignore[union-attr]
+            raw_out = self._baseline.predict(x2d)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         values = enforce_monotonic_quantiles(raw_out)

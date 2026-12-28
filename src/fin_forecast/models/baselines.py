@@ -190,15 +190,11 @@ class LightGBMQuantileBaseline(TabularQuantileBaseline):
                 verbosity=-1,
                 **cfg,
             )
-            callbacks = [lgb.early_stopping(early_stopping, verbose=False)] if x_val is not None and y_val is not None else None
-            eval_set = [(x_val, y_val)] if x_val is not None and y_val is not None else None
-            model.fit(
-                x_train,
-                y_train,
-                sample_weight=sample_weight,
-                eval_set=eval_set,
-                callbacks=callbacks,
-            )
+            fit_kwargs: dict[str, Any] = {"sample_weight": sample_weight}
+            if x_val is not None and y_val is not None:
+                fit_kwargs["eval_set"] = [(x_val, y_val)]
+                fit_kwargs["callbacks"] = [lgb.early_stopping(early_stopping, verbose=False)]
+            model.fit(x_train, y_train, **fit_kwargs)
             self.models[q] = model
         return self
 

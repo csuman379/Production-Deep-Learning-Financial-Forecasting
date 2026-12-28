@@ -33,7 +33,7 @@ def _compute_time_decay_weights(dates: pd.Series, half_life_days: float | None) 
     d = pd.to_datetime(dates)
     age_days = (d.max() - d).dt.days.to_numpy(dtype=np.float64)
     w = np.exp(-np.log(2.0) * age_days / float(half_life_days))
-    return w.astype(np.float32)
+    return np.asarray(w, dtype=np.float32)
 
 
 def _quantile_col_names(quantiles: list[float]) -> list[str]:

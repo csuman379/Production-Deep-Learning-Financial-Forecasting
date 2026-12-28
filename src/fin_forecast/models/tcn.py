@@ -22,7 +22,8 @@ class _CausalConv1d(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.left_pad > 0:
             x = F.pad(x, (self.left_pad, 0))
-        return self.conv(x)
+        out: torch.Tensor = self.conv(x)
+        return out
 
 
 class _TemporalBlock(nn.Module):
@@ -110,7 +111,8 @@ class TCNForecaster(nn.Module):
     def encode_sequence(self, x: torch.Tensor) -> torch.Tensor:
         """Return causal latent sequence `(B, hidden_channels, L)` before pooling."""
         h = self.revin(x)
-        return self.backbone(h.transpose(1, 2))
+        out: torch.Tensor = self.backbone(h.transpose(1, 2))
+        return out
 
     def forward(self, x: torch.Tensor, ticker_ids: torch.Tensor | None = None) -> torch.Tensor:
         latent_seq = self.encode_sequence(x)  # (B, C, L)
@@ -122,7 +124,7 @@ class TCNForecaster(nn.Module):
             emb = self.ticker_emb(ticker_ids)
             last_step = torch.cat([last_step, emb], dim=-1)
 
-        raw = self.head(last_step)  # (B, Q)
+        raw: torch.Tensor = self.head(last_step)  # (B, Q)
         if not self.enforce_monotonic_quantiles:
             return raw
 
