@@ -26,8 +26,20 @@ class _CausalConv1d(nn.Module):
         return out
 
 
+class _ChannelLayerNorm(nn.Module):
+    """Per-timestep LayerNorm across channels `(B, C, L)` — strictly causal across time."""
+
+    def __init__(self, num_channels: int, eps: float = 1e-5) -> None:
+        super().__init__()
+        self.norm = nn.LayerNorm(num_channels, eps=eps)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out: torch.Tensor = self.norm(x.transpose(1, 2)).transpose(1, 2)
+        return out
+
+
 class _TemporalBlock(nn.Module):
-    """Residual dilated causal conv block with GroupNorm/GELU/Dropout."""
+    """Residual dilated causal conv block with per-timestep LayerNorm/GELU/Dropout."""
 
     def __init__(
         self,
@@ -39,11 +51,11 @@ class _TemporalBlock(nn.Module):
     ) -> None:
         super().__init__()
         self.conv1 = _CausalConv1d(in_ch, out_ch, kernel_size, dilation)
-        self.norm1 = nn.GroupNorm(num_groups=1, num_channels=out_ch)
+        self.norm1 = _ChannelLayerNorm(out_ch)
         self.drop1 = nn.Dropout(dropout)
 
         self.conv2 = _CausalConv1d(out_ch, out_ch, kernel_size, dilation)
-        self.norm2 = nn.GroupNorm(num_groups=1, num_channels=out_ch)
+        self.norm2 = _ChannelLayerNorm(out_ch)
         self.drop2 = nn.Dropout(dropout)
 
         self.downsample = nn.Conv1d(in_ch, out_ch, kernel_size=1) if in_ch != out_ch else nn.Identity()
