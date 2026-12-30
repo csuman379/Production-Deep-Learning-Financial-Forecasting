@@ -20,9 +20,10 @@ class _CausalConv1d(nn.Module):
         self.conv = nn.Conv1d(in_ch, out_ch, kernel_size=kernel_size, dilation=dilation, padding=0)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x: (B, C_in, L)
         if self.left_pad > 0:
-            x = F.pad(x, (self.left_pad, 0))
-        out: torch.Tensor = self.conv(x)
+            x = F.pad(x, (self.left_pad, 0))  # (B, C_in, L + left_pad)
+        out: torch.Tensor = self.conv(x)      # (B, C_out, L)
         return out
 
 
@@ -34,6 +35,7 @@ class _ChannelLayerNorm(nn.Module):
         self.norm = nn.LayerNorm(num_channels, eps=eps)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x: (B, C, L) -> transpose to (B, L, C) -> norm over C only -> (B, C, L)
         out: torch.Tensor = self.norm(x.transpose(1, 2)).transpose(1, 2)
         return out
 
@@ -61,9 +63,10 @@ class _TemporalBlock(nn.Module):
         self.downsample = nn.Conv1d(in_ch, out_ch, kernel_size=1) if in_ch != out_ch else nn.Identity()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        out = self.drop1(F.gelu(self.norm1(self.conv1(x))))
-        out = self.drop2(F.gelu(self.norm2(self.conv2(out))))
-        return F.gelu(out + self.downsample(x))
+        # x: (B, C_in, L) -> out: (B, C_out, L)
+        out = self.drop1(F.gelu(self.norm1(self.conv1(x))))     # (B, C_out, L)
+        out = self.drop2(F.gelu(self.norm2(self.conv2(out))))   # (B, C_out, L)
+        return F.gelu(out + self.downsample(x))                 # (B, C_out, L)
 
 
 class TCNForecaster(nn.Module):
@@ -119,28 +122,47 @@ class TCNForecaster(nn.Module):
             nn.GELU(),
             nn.Linear(hidden_channels, self.num_quantiles),
         )
+        self.apply(self._init_weights)
+
+    @staticmethod
+    def _init_weights(module: nn.Module) -> None:
+        """Apply Kaiming normal init for convolutions, Xavier uniform for linear layers."""
+        if isinstance(module, nn.Conv1d):
+            nn.init.kaiming_normal_(module.weight, mode="fan_out", nonlinearity="relu")
+            if module.bias is not None:
+                nn.init.zeros_(module.bias)
+        elif isinstance(module, nn.Linear):
+            nn.init.xavier_uniform_(module.weight)
+            if module.bias is not None:
+                nn.init.zeros_(module.bias)
+        elif isinstance(module, nn.Embedding):
+            nn.init.normal_(module.weight, mean=0.0, std=0.02)
+        elif isinstance(module, nn.LayerNorm):
+            nn.init.ones_(module.weight)
+            nn.init.zeros_(module.bias)
 
     def encode_sequence(self, x: torch.Tensor) -> torch.Tensor:
         """Return causal latent sequence `(B, hidden_channels, L)` before pooling."""
-        h = self.revin(x)
-        out: torch.Tensor = self.backbone(h.transpose(1, 2))
+        h = self.revin(x)                                       # (B, L, F)
+        out: torch.Tensor = self.backbone(h.transpose(1, 2))    # (B, C, L)
         return out
 
     def forward(self, x: torch.Tensor, ticker_ids: torch.Tensor | None = None) -> torch.Tensor:
-        latent_seq = self.encode_sequence(x)  # (B, C, L)
-        last_step = latent_seq[:, :, -1]      # Strictly causal representation at anchor t
+        # x: (B, L, F), ticker_ids: (B,) | None
+        latent_seq = self.encode_sequence(x)                    # (B, C, L)
+        last_step = latent_seq[:, :, -1]                        # (B, C) causal anchor at t
 
         if self.ticker_emb is not None:
             if ticker_ids is None:
-                ticker_ids = torch.zeros(x.size(0), dtype=torch.long, device=x.device)
-            emb = self.ticker_emb(ticker_ids)
-            last_step = torch.cat([last_step, emb], dim=-1)
+                ticker_ids = torch.zeros(x.size(0), dtype=torch.long, device=x.device)  # (B,)
+            emb = self.ticker_emb(ticker_ids)                   # (B, E)
+            last_step = torch.cat([last_step, emb], dim=-1)     # (B, C + E)
 
-        raw: torch.Tensor = self.head(last_step)  # (B, Q)
+        raw: torch.Tensor = self.head(last_step)                # (B, Q)
         if not self.enforce_monotonic_quantiles:
             return raw
 
-        # Anchor at lowest quantile and add strictly positive increments -> non-crossing by construction
-        base = raw[:, :1]
-        deltas = F.softplus(raw[:, 1:])
-        return torch.cat([base, base + torch.cumsum(deltas, dim=-1)], dim=-1)
+        # Anchor at lowest quantile and add strictly positive increments -> non-crossing (B, Q)
+        base = raw[:, :1]                                       # (B, 1)
+        deltas = F.softplus(raw[:, 1:])                         # (B, Q - 1)
+        return torch.cat([base, base + torch.cumsum(deltas, dim=-1)], dim=-1)  # (B, Q)

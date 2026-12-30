@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from fin_forecast.data.splits import assert_no_fold_leakage
+from fin_forecast.features.scaler import FoldScaler
 
 
 @dataclass
@@ -133,3 +137,225 @@ def make_torch_dataset(x: np.ndarray, y: np.ndarray, ticker_ids: np.ndarray | No
             return self.x[idx], self.tids[idx], self.y[idx]
 
     return _ArraySequenceDataset()
+
+
+@dataclass
+class ChronologicalSplitSpec:
+    """Date boundaries for a single leak-free chronological train/val/test split."""
+
+    train_start: pd.Timestamp
+    train_end: pd.Timestamp
+    val_start: pd.Timestamp
+    val_end: pd.Timestamp
+    test_start: pd.Timestamp
+    test_end: pd.Timestamp
+    purge_days: int
+    embargo_days: int
+
+
+@dataclass
+class TimeSeriesDataLoaders:
+    """Container holding PyTorch DataLoaders plus fitted train-only scaler and split metadata."""
+
+    train_loader: Any
+    val_loader: Any
+    test_loader: Any
+    train_windows: WindowedBatch
+    val_windows: WindowedBatch
+    test_windows: WindowedBatch
+    scaler: FoldScaler
+    ticker_to_id: dict[str, int]
+    feature_cols: list[str]
+    split: ChronologicalSplitSpec
+
+
+def chronological_split_masks(
+    df: pd.DataFrame,
+    train_ratio: float = 0.70,
+    val_ratio: float = 0.15,
+    test_ratio: float = 0.15,
+    purge_days: int = 5,
+    embargo_days: int = 5,
+    horizon: int = 5,
+    date_col: str = "date",
+    label_end_col: str | None = "label_end_date",
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, ChronologicalSplitSpec]:
+    """Compute disjoint, purged, and embargoed chronological train/val/test masks."""
+    if abs((train_ratio + val_ratio + test_ratio) - 1.0) > 1e-6:
+        raise ValueError("train_ratio + val_ratio + test_ratio must sum to 1.0.")
+
+    unique_dates = pd.DatetimeIndex(sorted(pd.to_datetime(df[date_col]).unique()))
+    n_dates = len(unique_dates)
+    eff_purge = max(purge_days, horizon)
+    val_gap = max(eff_purge, embargo_days)
+
+    raw_train_end = int(n_dates * train_ratio) - 1
+    raw_val_end = int(n_dates * (train_ratio + val_ratio)) - 1
+
+    train_end_idx = raw_train_end
+    val_start_idx = train_end_idx + eff_purge + 1
+    val_end_idx = raw_val_end
+    test_start_idx = val_end_idx + val_gap + 1
+    test_end_idx = n_dates - 1
+
+    if val_start_idx > val_end_idx or test_start_idx > test_end_idx:
+        raise ValueError(
+            f"Not enough unique trading dates ({n_dates}) for chronological split with "
+            f"ratios=({train_ratio}, {val_ratio}, {test_ratio}), purge={eff_purge}, embargo={embargo_days}."
+        )
+
+    split = ChronologicalSplitSpec(
+        train_start=unique_dates[0],
+        train_end=unique_dates[train_end_idx],
+        val_start=unique_dates[val_start_idx],
+        val_end=unique_dates[val_end_idx],
+        test_start=unique_dates[test_start_idx],
+        test_end=unique_dates[test_end_idx],
+        purge_days=eff_purge,
+        embargo_days=embargo_days,
+    )
+
+    d = pd.to_datetime(df[date_col])
+    train_mask = (d >= split.train_start) & (d <= split.train_end)
+    val_mask = (d >= split.val_start) & (d <= split.val_end)
+    test_mask = (d >= split.test_start) & (d <= split.test_end)
+
+    if label_end_col is not None and label_end_col in df.columns:
+        end_d = pd.to_datetime(df[label_end_col])
+        train_mask &= end_d.notna() & (end_d < split.val_start)
+        val_mask &= end_d.notna() & (end_d < split.test_start)
+
+    tr = train_mask.to_numpy(dtype=bool)
+    va = val_mask.to_numpy(dtype=bool)
+    te = test_mask.to_numpy(dtype=bool)
+    assert_no_fold_leakage(df, tr, va, te, date_col=date_col, label_end_col=label_end_col)
+    return tr, va, te, split
+
+
+def _seed_worker(worker_id: int) -> None:
+    import random
+
+    import torch
+
+    worker_seed = (torch.initial_seed() + worker_id) % (2**32)
+    np.random.seed(worker_seed)
+    random.seed(worker_seed)
+
+
+def build_chronological_dataloaders(
+    df: pd.DataFrame,
+    feature_cols: Sequence[str],
+    sequence_length: int,
+    batch_size: int = 256,
+    train_ratio: float = 0.70,
+    val_ratio: float = 0.15,
+    test_ratio: float = 0.15,
+    purge_days: int = 5,
+    embargo_days: int = 5,
+    horizon: int = 5,
+    winsor_quantile: float = 0.005,
+    seed: int = 42,
+    num_workers: int = 0,
+    pin_memory: bool = False,
+    target_col: str = "target",
+    meta_cols: Sequence[str] = (
+        "date",
+        "ticker",
+        "target",
+        "vol_scale",
+        "fwd_raw_ret",
+        "fwd_exec_ret",
+        "next_open_ret",
+        "bench_next_open_ret",
+    ),
+) -> TimeSeriesDataLoaders:
+    """Split strictly chronologically, fit FoldScaler on train only, and build DataLoaders."""
+    import torch
+    from torch.utils.data import DataLoader
+
+    fcols = list(feature_cols)
+    train_mask, val_mask, test_mask, split = chronological_split_masks(
+        df=df,
+        train_ratio=train_ratio,
+        val_ratio=val_ratio,
+        test_ratio=test_ratio,
+        purge_days=purge_days,
+        embargo_days=embargo_days,
+        horizon=horizon,
+    )
+
+    raw_feat = df[fcols].to_numpy(dtype=np.float64)
+    finite_feat = np.isfinite(raw_feat).all(axis=1)
+    finite_target = np.isfinite(df[target_col].to_numpy(dtype=np.float64))
+    scaler_fit_mask = train_mask & finite_feat & finite_target
+    if not np.any(scaler_fit_mask):
+        raise ValueError("No finite training rows available to fit FoldScaler.")
+
+    scaler = FoldScaler(feature_cols=fcols, winsor_quantile=winsor_quantile)
+    scaler.fit(raw_feat[scaler_fit_mask])
+    scaled_feat = scaler.transform(raw_feat)
+
+    keep_meta = [c for c in meta_cols if c in df.columns]
+    extra_cols = ["label_end_date"] if "label_end_date" in df.columns and "label_end_date" not in keep_meta else []
+    scaled_df = df[keep_meta + extra_cols].copy()
+    scaled_df[fcols] = scaled_feat
+
+    ticker_to_id = build_ticker_to_id(df["ticker"].astype(str).unique().tolist())
+
+    tr_win = build_sequence_windows(
+        scaled_df, fcols, sequence_length, ticker_to_id,
+        target_col=target_col, allowed_mask=train_mask, meta_cols=keep_meta,
+    )
+    va_win = build_sequence_windows(
+        scaled_df, fcols, sequence_length, ticker_to_id,
+        target_col=target_col, allowed_mask=val_mask, meta_cols=keep_meta,
+    )
+    te_win = build_sequence_windows(
+        scaled_df, fcols, sequence_length, ticker_to_id,
+        target_col=target_col, allowed_mask=test_mask, meta_cols=keep_meta,
+    )
+    if len(tr_win.x) == 0 or len(va_win.x) == 0 or len(te_win.x) == 0:
+        raise ValueError(
+            f"Empty window split produced for sequence_length={sequence_length}: "
+            f"train={len(tr_win.x)}, val={len(va_win.x)}, test={len(te_win.x)}."
+        )
+
+    generator = torch.Generator()
+    generator.manual_seed(seed)
+    worker_init = _seed_worker if num_workers > 0 else None
+
+    train_loader = DataLoader(
+        make_torch_dataset(tr_win.x, tr_win.y, tr_win.ticker_ids),
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        generator=generator,
+        worker_init_fn=worker_init,
+    )
+    val_loader = DataLoader(
+        make_torch_dataset(va_win.x, va_win.y, va_win.ticker_ids),
+        batch_size=batch_size * 2,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    test_loader = DataLoader(
+        make_torch_dataset(te_win.x, te_win.y, te_win.ticker_ids),
+        batch_size=batch_size * 2,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    return TimeSeriesDataLoaders(
+        train_loader=train_loader,
+        val_loader=val_loader,
+        test_loader=test_loader,
+        train_windows=tr_win,
+        val_windows=va_win,
+        test_windows=te_win,
+        scaler=scaler,
+        ticker_to_id=ticker_to_id,
+        feature_cols=fcols,
+        split=split,
+    )

@@ -1,0 +1,84 @@
+# Centralized configuration for standalone PyTorch training (src/fin_forecast/training/train.py)
+seed: 42
+deterministic_torch: true
+sequence_length: 60
+horizon: 5
+benchmark_ticker: SPY
+quantiles: [0.1, 0.5, 0.9]
+
+data:
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  purge_days: 5
+  embargo_days: 5
+  winsor_quantile: 0.005
+  min_vol_floor: 0.0025
+  synthetic_days: 900
+  synthetic_tickers:
+    - SPY
+    - QQQ
+    - IWM
+    - DIA
+    - XLB
+    - XLE
+    - XLF
+    - XLI
+    - XLK
+    - XLP
+    - XLU
+    - XLV
+    - XLY
+    - EFA
+    - EEM
+    - TLT
+    - IEF
+    - SHY
+    - LQD
+    - HYG
+    - GLD
+    - SLV
+    - USO
+    - VNQ
+    - UUP
+
+model:
+  name: tcn
+  hidden_channels: 48
+  num_levels: 4
+  kernel_size: 3
+  dropout: 0.25
+  use_revin: true
+  ticker_embedding_dim: 8
+  enforce_monotonic_quantiles: true
+
+training:
+  batch_size: 256
+  lr: 0.001
+  weight_decay: 0.0005
+  epochs: 40
+  early_stopping_patience: 8
+  grad_clip_norm: 1.0
+  scheduler: cosine          # "cosine" (CosineAnnealingLR) or "plateau" (ReduceLROnPlateau)
+  cosine_eta_min: 0.00001
+  plateau_factor: 0.5
+  plateau_patience: 3
+  crossing_penalty: 0.0
+  amp: true                  # Auto-uses bf16/fp16 on CUDA; cleanly falls back to fp32 on CPU
+  device: auto               # "auto", "cpu", or "cuda"
+  num_workers_linux: 2
+  num_workers_windows: 0
+
+paths:
+  raw_data: data/raw/ohlcv.parquet
+  features_data: data/processed/features.parquet
+  features_manifest: data/processed/manifest.json
+  features_config: configs/features/technical_v1.yaml
+  output_dir: artifacts/models/tcn_standalone
+  best_checkpoint: artifacts/models/tcn_standalone/best.pt
+  last_checkpoint: artifacts/models/tcn_standalone/last.pt
+  scaler_path: artifacts/models/tcn_standalone/scaler.json
+  config_snapshot: artifacts/models/tcn_standalone/config.json
+  history_path: artifacts/models/tcn_standalone/history.json
+  test_metrics_path: artifacts/models/tcn_standalone/test_metrics.json
+  runs_dir: artifacts/runs

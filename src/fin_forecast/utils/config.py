@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class PathsConfig(BaseModel):
@@ -122,6 +122,101 @@ def load_yaml(path: str | Path) -> dict[str, Any]:
     with p.open("r", encoding="utf-8") as fh:
         data = yaml.safe_load(fh)
     return data if isinstance(data, dict) else {}
+
+
+class StandaloneDataConfig(BaseModel):
+    train_ratio: float = Field(default=0.70, gt=0.0, lt=1.0)
+    val_ratio: float = Field(default=0.15, gt=0.0, lt=1.0)
+    test_ratio: float = Field(default=0.15, gt=0.0, lt=1.0)
+    purge_days: int = Field(default=5, ge=0)
+    embargo_days: int = Field(default=5, ge=0)
+    winsor_quantile: float = Field(default=0.005, ge=0.0, lt=0.25)
+    min_vol_floor: float = Field(default=0.0025, gt=0.0)
+    synthetic_days: int = Field(default=900, ge=250)
+    synthetic_tickers: list[str] = Field(
+        default_factory=lambda: ["SPY", "QQQ", "IWM", "TLT", "GLD"]
+    )
+
+    @model_validator(mode="after")
+    def _validate_ratios(self) -> StandaloneDataConfig:
+        total = self.train_ratio + self.val_ratio + self.test_ratio
+        if abs(total - 1.0) > 1e-6:
+            raise ValueError(f"train_ratio + val_ratio + test_ratio must equal 1.0 (got {total:.6f}).")
+        return self
+
+
+class StandaloneModelConfig(BaseModel):
+    name: str = "tcn"
+    hidden_channels: int = Field(default=48, ge=4)
+    num_levels: int = Field(default=4, ge=1)
+    kernel_size: int = Field(default=3, ge=2)
+    dropout: float = Field(default=0.25, ge=0.0, lt=1.0)
+    use_revin: bool = True
+    ticker_embedding_dim: int = Field(default=8, ge=0)
+    enforce_monotonic_quantiles: bool = True
+
+
+class StandaloneTrainingConfig(BaseModel):
+    batch_size: int = Field(default=256, ge=1)
+    lr: float = Field(default=1e-3, gt=0.0)
+    weight_decay: float = Field(default=5e-4, ge=0.0)
+    epochs: int = Field(default=40, ge=1)
+    early_stopping_patience: int = Field(default=8, ge=1)
+    grad_clip_norm: float = Field(default=1.0, gt=0.0)
+    scheduler: Literal["cosine", "plateau"] = "cosine"
+    cosine_eta_min: float = Field(default=1e-5, ge=0.0)
+    plateau_factor: float = Field(default=0.5, gt=0.0, lt=1.0)
+    plateau_patience: int = Field(default=3, ge=1)
+    crossing_penalty: float = Field(default=0.0, ge=0.0)
+    amp: bool = True
+    device: Literal["auto", "cpu", "cuda"] = "auto"
+    num_workers_linux: int = Field(default=2, ge=0)
+    num_workers_windows: int = Field(default=0, ge=0)
+
+
+class StandalonePathsConfig(BaseModel):
+    raw_data: Path = Path("data/raw/ohlcv.parquet")
+    features_data: Path = Path("data/processed/features.parquet")
+    features_manifest: Path = Path("data/processed/manifest.json")
+    features_config: Path = Path("configs/features/technical_v1.yaml")
+    output_dir: Path = Path("artifacts/models/tcn_standalone")
+    best_checkpoint: Path = Path("artifacts/models/tcn_standalone/best.pt")
+    last_checkpoint: Path = Path("artifacts/models/tcn_standalone/last.pt")
+    scaler_path: Path = Path("artifacts/models/tcn_standalone/scaler.json")
+    config_snapshot: Path = Path("artifacts/models/tcn_standalone/config.json")
+    history_path: Path = Path("artifacts/models/tcn_standalone/history.json")
+    test_metrics_path: Path = Path("artifacts/models/tcn_standalone/test_metrics.json")
+    runs_dir: Path = Path("artifacts/runs")
+
+
+class StandaloneConfig(BaseModel):
+    """Centralized configuration schema backing configs/config.yaml."""
+
+    seed: int = 42
+    deterministic_torch: bool = True
+    sequence_length: int = Field(default=60, ge=2)
+    horizon: int = Field(default=5, ge=1)
+    benchmark_ticker: str = "SPY"
+    quantiles: list[float] = Field(default_factory=lambda: [0.1, 0.5, 0.9])
+    data: StandaloneDataConfig = Field(default_factory=StandaloneDataConfig)
+    model: StandaloneModelConfig = Field(default_factory=StandaloneModelConfig)
+    training: StandaloneTrainingConfig = Field(default_factory=StandaloneTrainingConfig)
+    paths: StandalonePathsConfig = Field(default_factory=StandalonePathsConfig)
+
+    @field_validator("quantiles")
+    @classmethod
+    def _validate_quantiles(cls, v: list[float]) -> list[float]:
+        if not v:
+            raise ValueError("quantiles must be non-empty")
+        if any(not (0.0 < q < 1.0) for q in v):
+            raise ValueError("each quantile must be strictly between 0 and 1")
+        if v != sorted(v) or len(set(v)) != len(v):
+            raise ValueError("quantiles must be strictly ascending and unique")
+        return v
+
+
+def load_standalone_config(path: str | Path) -> StandaloneConfig:
+    return StandaloneConfig.model_validate(load_yaml(path))
 
 
 def load_base_config(path: str | Path) -> BaseConfig:
