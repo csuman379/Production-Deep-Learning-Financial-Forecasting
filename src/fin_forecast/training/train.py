@@ -18,6 +18,7 @@ from fin_forecast.data.dataset import build_chronological_dataloaders
 from fin_forecast.data.ingest import generate_synthetic_ohlcv
 from fin_forecast.data.storage import load_dataframe
 from fin_forecast.evaluation.metrics import compute_all_forecast_metrics
+from fin_forecast.evaluation.plots import plot_training_curves
 from fin_forecast.features.pipeline import FeaturePipeline
 from fin_forecast.models.registry import build_torch_model
 from fin_forecast.training.tracking import ExperimentTracker
@@ -130,6 +131,25 @@ def run_training_from_config(
         run_name=f"{cfg.model.name}_standalone",
         runs_dir=cfg.paths.runs_dir,
         config=cfg.model_dump(mode="json"),
+        tracking_uri=cfg.tracking.tracking_uri or None,
+        experiment_name=cfg.tracking.experiment_name,
+        enable_mlflow=cfg.tracking.enabled,
+    )
+    tracker.log_params(
+        {
+            "seed": cfg.seed,
+            "deterministic_torch": cfg.deterministic_torch,
+            "sequence_length": cfg.sequence_length,
+            "horizon": cfg.horizon,
+            "quantiles": cfg.quantiles,
+            "n_features": len(loaders.feature_cols),
+            "n_train_windows": len(loaders.train_windows.x),
+            "n_val_windows": len(loaders.val_windows.x),
+            "n_test_windows": len(loaders.test_windows.x),
+            "data": cfg.data.model_dump(mode="json"),
+            "model": model_cfg,
+            "training": cfg.training.model_dump(mode="json"),
+        }
     )
 
     trainer = TorchTrainer(
@@ -152,9 +172,16 @@ def run_training_from_config(
                 "val_pinball": row["val_pinball"],
                 "val_rmse": row["val_rmse"],
                 "lr": row["lr"],
+                "epoch_time_s": row["epoch_time_s"],
             },
             step=int(row["epoch"]),
         )
+    tracker.log_metrics(
+        {
+            "best_val_pinball": train_res.best_val_loss,
+            "best_epoch": float(train_res.best_epoch),
+        }
+    )
 
     # Single-pass held-out test evaluation using best validation checkpoint
     test_preds = trainer.predict_loader(loaders.test_loader)
@@ -186,11 +213,20 @@ def run_training_from_config(
         },
         "full_config": cfg.model_dump(mode="json"),
     }
-    (out_dir / "config.json").write_text(json.dumps(bundle_meta, indent=2), encoding="utf-8")
-    (out_dir / "history.json").write_text(json.dumps(train_res.history, indent=2), encoding="utf-8")
-    (out_dir / "test_metrics.json").write_text(json.dumps(test_metrics, indent=2), encoding="utf-8")
+    config_path = out_dir / "config.json"
+    history_path = out_dir / "history.json"
+    metrics_path = out_dir / "test_metrics.json"
+    config_path.write_text(json.dumps(bundle_meta, indent=2), encoding="utf-8")
+    history_path.write_text(json.dumps(train_res.history, indent=2), encoding="utf-8")
+    metrics_path.write_text(json.dumps(test_metrics, indent=2), encoding="utf-8")
+
+    curve_path = plot_training_curves(train_res.history, out_dir / "training_curves.png")
 
     tracker.log_metrics({f"test_{k}": v for k, v in test_metrics.items()})
+    for artifact in (train_res.best_checkpoint, scaler_path, config_path, history_path, metrics_path):
+        tracker.log_artifact(artifact)
+    if curve_path is not None:
+        tracker.log_artifact(curve_path, artifact_path="plots")
     summary_path = tracker.close()
 
     logger.info(

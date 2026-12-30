@@ -69,6 +69,11 @@ training:
   num_workers_linux: 2
   num_workers_windows: 0
 
+tracking:
+  enabled: true
+  experiment_name: fin-ts-forecasting
+  tracking_uri: ""           # Blank uses local SQLite artifacts/mlflow.db when mlflow is installed
+
 paths:
   raw_data: data/raw/ohlcv.parquet
   features_data: data/processed/features.parquet

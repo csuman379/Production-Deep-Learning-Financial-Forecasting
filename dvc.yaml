@@ -1,0 +1,124 @@
+# DVC pipeline stages for reproducible end-to-end financial time-series forecasting.
+# Run with: dvc repro  (after `dvc init` and configuring a remote)
+stages:
+  download_data:
+    cmd: python scripts/download_data.py --config configs/base.yaml
+    deps:
+      - scripts/download_data.py
+      - src/fin_forecast/data/ingest.py
+      - src/fin_forecast/data/validation.py
+      - configs/base.yaml
+      - configs/data/etfs_daily.yaml
+    outs:
+      - data/raw/ohlcv.parquet
+
+  build_features:
+    cmd: python scripts/build_features.py --config configs/base.yaml
+    deps:
+      - scripts/build_features.py
+      - data/raw/ohlcv.parquet
+      - src/fin_forecast/features/
+      - configs/base.yaml
+      - configs/features/technical_v1.yaml
+    outs:
+      - data/processed/features.parquet
+      - data/processed/manifest.json
+
+  train_zero:
+    cmd: python scripts/train.py --config configs/base.yaml --model zero
+    deps:
+      - scripts/train.py
+      - data/processed/features.parquet
+      - data/processed/manifest.json
+      - src/fin_forecast/models/baselines.py
+      - src/fin_forecast/training/walk_forward.py
+    outs:
+      - artifacts/models/zero
+      - artifacts/predictions/zero_oof.parquet
+
+  train_ridge:
+    cmd: python scripts/train.py --config configs/base.yaml --model ridge
+    deps:
+      - scripts/train.py
+      - data/processed/features.parquet
+      - data/processed/manifest.json
+      - src/fin_forecast/models/baselines.py
+      - src/fin_forecast/training/walk_forward.py
+      - configs/models/ridge.yaml
+    outs:
+      - artifacts/models/ridge
+      - artifacts/predictions/ridge_oof.parquet
+
+  train_lgbm:
+    cmd: python scripts/train.py --config configs/base.yaml --model lgbm
+    deps:
+      - scripts/train.py
+      - data/processed/features.parquet
+      - data/processed/manifest.json
+      - src/fin_forecast/models/baselines.py
+      - src/fin_forecast/training/walk_forward.py
+      - configs/models/lgbm.yaml
+    outs:
+      - artifacts/models/lgbm
+      - artifacts/predictions/lgbm_oof.parquet
+
+  train_tcn:
+    cmd: python -m fin_forecast.training.train --config configs/config.yaml
+    deps:
+      - data/processed/features.parquet
+      - data/processed/manifest.json
+      - src/fin_forecast/data/dataset.py
+      - src/fin_forecast/models/tcn.py
+      - src/fin_forecast/training/trainer.py
+      - src/fin_forecast/training/train.py
+      - src/fin_forecast/training/tracking.py
+    params:
+      - configs/config.yaml:
+          - seed
+          - sequence_length
+          - horizon
+          - quantiles
+          - data
+          - model
+          - training
+    outs:
+      - artifacts/models/tcn_standalone/best.pt
+      - artifacts/models/tcn_standalone/scaler.json
+      - artifacts/models/tcn_standalone/config.json
+      - artifacts/models/tcn_standalone/history.json
+      - artifacts/models/tcn_standalone/training_curves.png
+    metrics:
+      - artifacts/models/tcn_standalone/test_metrics.json:
+          cache: false
+
+  evaluate:
+    cmd: python -m fin_forecast.training.evaluate --config configs/config.yaml --compare-baselines
+    deps:
+      - data/processed/features.parquet
+      - data/processed/manifest.json
+      - artifacts/models/tcn_standalone/best.pt
+      - artifacts/models/tcn_standalone/scaler.json
+      - artifacts/models/tcn_standalone/config.json
+      - src/fin_forecast/training/evaluate.py
+      - src/fin_forecast/evaluation/
+    outs:
+      - artifacts/reports/error_analysis_top10.csv
+      - artifacts/reports/error_analysis_top10.json
+      - artifacts/reports/quantile_calibration.png
+      - artifacts/reports/error_distribution.png
+      - artifacts/reports/baseline_vs_tcn.md
+    metrics:
+      - artifacts/reports/evaluation_summary.json:
+          cache: false
+
+  export_onnx:
+    cmd: python scripts/export_onnx.py --config configs/base.yaml --bundle-dir artifacts/models/tcn_standalone
+    deps:
+      - scripts/export_onnx.py
+      - artifacts/models/tcn_standalone/best.pt
+      - artifacts/models/tcn_standalone/scaler.json
+      - artifacts/models/tcn_standalone/config.json
+      - src/fin_forecast/inference/export.py
+    outs:
+      - artifacts/bundles/tcn_latest/model.onnx
+      - artifacts/bundles/tcn_latest/export_report.json

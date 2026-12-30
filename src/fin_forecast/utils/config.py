@@ -174,6 +174,12 @@ class StandaloneTrainingConfig(BaseModel):
     num_workers_windows: int = Field(default=0, ge=0)
 
 
+class StandaloneTrackingConfig(BaseModel):
+    enabled: bool = True
+    experiment_name: str = "fin-ts-forecasting"
+    tracking_uri: str = ""
+
+
 class StandalonePathsConfig(BaseModel):
     raw_data: Path = Path("data/raw/ohlcv.parquet")
     features_data: Path = Path("data/processed/features.parquet")
@@ -201,6 +207,7 @@ class StandaloneConfig(BaseModel):
     data: StandaloneDataConfig = Field(default_factory=StandaloneDataConfig)
     model: StandaloneModelConfig = Field(default_factory=StandaloneModelConfig)
     training: StandaloneTrainingConfig = Field(default_factory=StandaloneTrainingConfig)
+    tracking: StandaloneTrackingConfig = Field(default_factory=StandaloneTrackingConfig)
     paths: StandalonePathsConfig = Field(default_factory=StandalonePathsConfig)
 
     @field_validator("quantiles")
