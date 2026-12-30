@@ -2,7 +2,7 @@ services:
   forecast-api:
     build:
       context: ../..
-      dockerfile: deployment/docker/Dockerfile.cpu
+      dockerfile: deployment/Dockerfile
     ports:
       - "8000:8000"
     environment:

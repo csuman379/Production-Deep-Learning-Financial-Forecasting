@@ -102,6 +102,8 @@ class ForecastPredictor:
     ) -> PredictionOutput:
         """Predict directly from *unscaled* raw feature windows `(B, L, F)` or `(B, F)`."""
         arr = np.asarray(raw_features, dtype=np.float32)
+        if not np.isfinite(arr).all():
+            raise ValueError("Input features contain NaN or Inf values.")
         if arr.ndim == 2:
             if self.lookback != 1:
                 raise ValueError(
@@ -132,7 +134,7 @@ class ForecastPredictor:
         elif self._torch_model is not None:
             import torch
 
-            with torch.no_grad():
+            with torch.inference_mode():
                 raw_out = self._torch_model(
                     torch.from_numpy(scaled.astype(np.float32)),
                     torch.from_numpy(tids),
