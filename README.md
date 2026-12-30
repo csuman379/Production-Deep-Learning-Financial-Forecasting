@@ -118,7 +118,16 @@ docker compose -f deployment/docker/docker-compose.yml up --build
 
 Endpoints: `GET /health`, `GET /ready`, `POST /predict` (single asset with uncertainty fallback flag), `POST /predict_batch`.
 
-### 3. Free Cloud GPUs (Colab / Kaggle)
+### 3. Streamlit Forecast Dashboard (`app_ui.py`)
+
+```powershell
+pip install -e ".[ui]"
+streamlit run app_ui.py
+```
+
+*(Supports live FastAPI mode and an offline **Demo / Fallback Mode** toggle in the sidebar.)*
+
+### 4. Free Cloud GPUs (Colab / Kaggle)
 
 Keep logic in Git and use the 5-cell thin launcher in [notebooks/README.md](notebooks/README.md) — **do not overwrite Colab/Kaggle's pre-installed CUDA `torch`**. Run `pip install -e ".[data,lgbm,tracking]"`, pass `--resume-from` to recover from disconnects, and prefer Kaggle *"Save & Run All"* for uninterrupted background walk-forward runs.
 
